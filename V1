@@ -1,0 +1,89 @@
+<#
+Purpose/Scope:
+    Assigns network printers to target endpoints via direct TCP/IP port creation.
+
+    This script is designed for automated deployment through NinjaOne to map network 
+    printers directly via their IP addresses. By creating standard TCP/IP printer 
+    ports and binding them to the built-in Microsoft IPP Class Driver, it bypasses 
+    the need for a dedicated print server.
+    
+    Functions of this script:
+    1. Evaluates whether the necessary TCP/IP port already exists on the endpoint.
+    2. Provisions the port if missing, pointing it to the designated printer IP address.
+    3. Evaluates if the printer is already mapped to prevent duplicate installations.
+    4. Maps the printer using a generic, natively compatible Windows driver.
+    
+    Scope: Intended for Windows 10/11 endpoints managed via RMM (NinjaOne). 
+    Must be executed with administrative (SYSTEM) privileges.
+
+.NOTES
+    Script Name: Assign-PrinterIPs.ps1
+    Prerequisites: Built-in "Microsoft IPP Class Driver" must be available on the OS.
+#>
+
+# --- Deployment Configuration ---
+# Define the target IP addresses and the display names that will appear in the Windows UI.
+$Printer1_IP   = "10.10.20.10"      
+$Printer1_Name = "Altalink"      
+
+$Printer2_IP   = "10.10.20.11"     
+$Printer2_Name = "Workcentre"  
+
+# Utilize the native Windows class driver to ensure successful mapping 
+# without requiring the staging of external, third-party driver packages.
+$DriverName    = "Microsoft IPP Class Driver" 
+
+
+# ==============================================================================
+# CORE EXECUTION LOGIC
+# ==============================================================================
+
+Function Assign-PrinterIP {
+<#
+.SYNOPSIS
+    Provisions a TCP/IP port and maps a printer to the operating system.
+.DESCRIPTION
+    Validates existing configurations to ensure script idempotency. If the port or 
+    printer is absent, it provisions them silently. 
+.PARAMETER IP
+    The IPv4 address of the target network printer.
+.PARAMETER Name
+    The user-facing display name for the printer.
+#>
+    param (
+        [string]$IP,
+        [string]$Name
+    )
+    
+    $PortName = "IP_$IP"
+
+    Try {
+        # Check for an existing port to prevent provisioning conflicts and errors
+        if (-not (Get-PrinterPort -Name $PortName -ErrorAction SilentlyContinue)) {
+            Write-Host "Provisioning new TCP/IP port for $IP..."
+            Add-PrinterPort -Name $PortName -PrinterHostAddress $IP
+        } else {
+            Write-Host "Port configuration for $IP already exists. Proceeding to printer validation."
+        }
+
+        # Validate printer presence to maintain idempotency during repeat RMM deployments
+        if (-not (Get-Printer -Name $Name -ErrorAction SilentlyContinue)) {
+            Write-Host "Binding printer '$Name' to endpoint..."
+            Add-Printer -Name $Name -PortName $PortName -DriverName $DriverName
+            Write-Host "Successfully assigned $Name."
+        } else {
+            Write-Host "Printer '$Name' is already configured on this endpoint."
+        }
+        
+        Write-Host "---------------------------------------------------"
+    } Catch {
+        # Surface errors directly to the console so NinjaOne captures the exact failure reason in its logs
+        Write-Error "Deployment failed for '$Name' at $IP. Reason: $_"
+    }
+}
+
+# Execute the mapping function for the configured devices
+Assign-PrinterIP -IP $Printer1_IP -Name $Printer1_Name
+Assign-PrinterIP -IP $Printer2_IP -Name $Printer2_Name
+
+Write-Host "Printer IP assignment completed."
